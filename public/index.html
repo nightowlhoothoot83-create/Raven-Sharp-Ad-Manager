@@ -113,7 +113,7 @@
       <div class="row"><div><h2 id="dialogTitle">Add a brand</h2><div class="metric-label">Create a clean starting profile.</div></div><button class="ghost" id="closeModal" aria-label="Close">Ã—</button></div>
       <form class="form" id="brandForm">
         <label>Brand name<input id="brandName" required placeholder="Raven Sharp"></label>
-        <label>Website<input id="brandWebsite" placeholder="ravensharp.net"></label>
+        <label>Website<input id="brandWebsite" placeholder="raven-sharp.com"></label>
         <label>Description<textarea id="brandDescription" rows="3" placeholder="What does this brand help people do?"></textarea></label>
         <label>Main goal<select id="brandGoal"><option>Sales and conversions</option><option>Traffic and signups</option><option>Brand awareness</option><option>Content growth</option></select></label>
         <div class="dialog-actions"><button type="button" class="btn secondary" id="cancelModal">Cancel</button><button class="btn" type="submit">Save brand</button></div>
@@ -242,16 +242,26 @@
     const storageKey = 'ravenSharpAdManager';
     const seed = {
       brands: [
-        {id:'raven',name:'Raven Sharp',website:'ravensharp.net',description:'Image optimisation and creative production tools.',goal:'Sales and conversions',icon:'â—†',accent:'#7c5cbf'},
-        {id:'spew',name:'Spew Crew Kids',website:'youtube.com/@spewcrewkids',description:'Stories and content about friendship, feelings and messy adventures.',goal:'Content growth',icon:'âœ¦',accent:'#38bdf8'},
-        {id:'calc',name:'MyCalcTools',website:'mycalctools.net',description:'Useful calculators wrapped in a polished digital experience.',goal:'Traffic and signups',icon:'âˆ‘',accent:'#34d399'}
+        {id:'raven',name:'Raven Sharp',website:'raven-sharp.com',description:'Image optimisation and creative production tools.',goal:'Sales and conversions',icon:'◆',accent:'#7c5cbf'},
+        {id:'spew',name:'Spew Crew Kids',website:'youtube.com/@spewcrewkids',description:'Stories and content about friendship, feelings and messy adventures.',goal:'Content growth',icon:'✦',accent:'#38bdf8'},
+        {id:'calc',name:'MyCalcTools',website:'mycalctools.net',description:'Useful calculators wrapped in a polished digital experience.',goal:'Traffic and signups',icon:'∑',accent:'#34d399'}
       ],
       campaigns: []
     };
     let state = loadState();
 
     function loadState(){
-      try{return JSON.parse(localStorage.getItem(storageKey)) || structuredClone(seed)}catch{return structuredClone(seed)}
+      try {
+        const saved = JSON.parse(localStorage.getItem(storageKey));
+        if (!saved || !Array.isArray(saved.brands) || !Array.isArray(saved.campaigns)) return structuredClone(seed);
+        for (const brand of saved.brands) {
+          if (brand.id === 'raven' && brand.website === 'ravensharp.net') brand.website = 'raven-sharp.com';
+          brand.icon = ({'â—†':'◆','âœ¦':'✦','âˆ‘':'∑'})[brand.icon] || brand.icon;
+        }
+        return saved;
+      } catch {
+        return structuredClone(seed);
+      }
     }
     function saveState(){localStorage.setItem(storageKey,JSON.stringify(state));render()}
     function escapeText(value){return String(value || '').replace(/[&<>'"]/g,(char)=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[char]))}
@@ -264,7 +274,7 @@
         const card=document.createElement('article');
         card.className='card brand-card';
         card.style.setProperty('--accent',brand.accent||'#7c5cbf');
-        card.innerHTML=`<div class="row"><div class="icon">${escapeText(brand.icon||'â—†')}</div><span class="pill">${escapeText(brand.goal)}</span></div><h3>${escapeText(brand.name)}</h3><p>${escapeText(brand.description)}</p><div class="row"><span class="metric-label">${escapeText(brand.website||'No website yet')}</span><button class="ghost">Create campaign</button></div>`;
+        card.innerHTML=`<div class="row"><div class="icon">${escapeText(brand.icon||'◆')}</div><span class="pill">${escapeText(brand.goal)}</span></div><h3>${escapeText(brand.name)}</h3><p>${escapeText(brand.description)}</p><div class="row"><span class="metric-label">${escapeText(brand.website||'No website yet')}</span><button class="ghost">Create campaign</button></div>`;
         card.querySelector('button').addEventListener('click',()=>createCampaign(brand));
         grid.appendChild(card);
       });
@@ -312,7 +322,7 @@
     document.getElementById('brandModal').addEventListener('click',(event)=>{if(event.target.id==='brandModal')closeModal()});
     document.getElementById('brandForm').addEventListener('submit',async(event)=>{
       event.preventDefault();
-      const brand={id:String(Date.now()),name:document.getElementById('brandName').value.trim(),website:document.getElementById('brandWebsite').value.trim(),description:document.getElementById('brandDescription').value.trim()||'Brand profile ready for its first campaign.',goal:document.getElementById('brandGoal').value,icon:'â—†',accent:'#7c5cbf'};
+      const brand={id:String(Date.now()),name:document.getElementById('brandName').value.trim(),website:document.getElementById('brandWebsite').value.trim(),description:document.getElementById('brandDescription').value.trim()||'Brand profile ready for its first campaign.',goal:document.getElementById('brandGoal').value,icon:'◆',accent:'#7c5cbf'};
       state.brands.push(brand);saveState();closeModal();showToast(`${brand.name} added.`);
       try{await postToApi('/brands',brand)}catch(error){showToast('Saved locally. Backend sync failed.')}
     });
