@@ -95,6 +95,9 @@
     <section>
       <div class="section-head"><div><h2>Your brands</h2><p>Keep each offer, audience and next campaign in its own lane.</p></div><button class="btn secondary" id="addBrandButton">+ Add brand</button></div>
       <div class="grid" id="brandGrid"></div>
+      <div class="section-head"><div><h2>Campaign drafts</h2><p>Drafts are saved to your account. Nothing is published from this screen.</p></div></div>
+      <ul id="campaignList" aria-label="Saved campaigns"></ul>
+      <p><button type="button" class="ghost" id="exportLegacyDrafts" hidden>Download old drafts from this browser</button></p>
     </section>
 
     <section id="plans">
@@ -219,27 +222,31 @@
       return false;
     }
     async function doLogout(){
-      try { await fetch(`${API_BASE}/auth/logout`, {method:'POST', credentials:'include'}); } catch (e) {}
+      try {
+        const res = await fetch(`${API_BASE}/auth/logout`, {method:'POST', credentials:'include'});
+        if (!res.ok) throw new Error('Could not sign out. Please try again.');
+      } catch (err) { showToast(err.message); return; }
       currentUser = null;
+      workspaceVersion++;
+      workspaceReady = false;
+      state = structuredClone(seed);
       document.getElementById('loginNavBtn').textContent = 'Sign In';
-      document.getElementById('loginNavBtn').onclick = () => openAuthModal('login');
+      render();
     }
-    function onAuthed(){
+    async function onAuthed(){
       closeAuthModal();
       document.getElementById('loginForm').reset();
       document.getElementById('registerForm').reset();
       document.getElementById('loginNavBtn').textContent = currentUser.name || currentUser.email.split('@')[0];
-      document.getElementById('loginNavBtn').onclick = doLogout;
-      showToast(`Welcome, ${currentUser.name || currentUser.email}!`);
+      await loadWorkspace();
     }
     async function checkExistingSession(){
       if (!config.apiBaseUrl) return;
       try {
         const res = await fetch(`${API_BASE}/auth/me`, {credentials:'include'});
-        if (res.ok) { currentUser = await res.json(); onAuthed(); }
-      } catch (e) {}
+        if (res.ok && !currentUser) { currentUser = await res.json(); await onAuthed(); }
+      } catch (e) { showToast('Could not check your sign-in. Try again before saving.'); }
     }
-    const storageKey = 'ravenSharpAdManager';
     const seed = {
       brands: [
         {id:'raven',name:'Raven Sharp',website:'raven-sharp.com',description:'Image optimisation and creative production tools.',goal:'Sales and conversions',icon:'◆',accent:'#7c5cbf'},
@@ -248,38 +255,74 @@
       ],
       campaigns: []
     };
-    let state = loadState();
+    let state = structuredClone(seed);
+    let workspaceReady = false;
+    let workspaceVersion = 0;
+    const goalPrefix = 'Campaign objective: ';
 
-    function loadState(){
+    async function workspaceApi(path, body){
+      const response = await fetch(API_BASE + path, {
+        credentials:'include',
+        ...(body === undefined ? {} : {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),
+      });
+      const result = await response.json().catch(() => null);
+      if (!response.ok || result === null) {
+        throw new Error(typeof result?.detail === 'string' ? result.detail : 'The workspace could not complete the request.');
+      }
+      return result;
+    }
+
+    async function loadWorkspace(){
+      const version = ++workspaceVersion;
+      workspaceReady = false;
+      state = {brands:[],campaigns:[]};
+      render();
       try {
-        const saved = JSON.parse(localStorage.getItem(storageKey));
-        if (!saved || !Array.isArray(saved.brands) || !Array.isArray(saved.campaigns)) return structuredClone(seed);
-        for (const brand of saved.brands) {
-          if (brand.id === 'raven' && brand.website === 'ravensharp.net') brand.website = 'raven-sharp.com';
-          brand.icon = ({'â—†':'◆','âœ¦':'✦','âˆ‘':'∑'})[brand.icon] || brand.icon;
+        const [brands, campaigns] = await Promise.all([workspaceApi('/brands'), workspaceApi('/campaigns')]);
+        if (version !== workspaceVersion) return;
+        if (!Array.isArray(brands) || !Array.isArray(campaigns)) throw new Error('The workspace returned unexpected data.');
+        state = {
+          campaigns,
+          brands: brands.map((brand) => ({
+            id: brand.id, name: brand.name, website: brand.website_url,
+            description: brand.brand_bible, accent: brand.primary_color,
+            goal: typeof brand.notes === 'string' && brand.notes.startsWith(goalPrefix) ? brand.notes.slice(goalPrefix.length) : '',
+          })),
+        };
+        workspaceReady = true;
+        render();
+      } catch (err) {
+        if (version === workspaceVersion) {
+          render();
+          showToast('Could not load your workspace: ' + err.message);
         }
-        return saved;
-      } catch {
-        return structuredClone(seed);
       }
     }
-    function saveState(){localStorage.setItem(storageKey,JSON.stringify(state));render()}
     function escapeText(value){return String(value || '').replace(/[&<>'"]/g,(char)=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[char]))}
     function render(){
       const grid=document.getElementById('brandGrid');
+      document.getElementById('campaignList').innerHTML = state.campaigns.map((campaign) =>
+        `<li>${escapeText(campaign.title)} <span class="pill">${escapeText(campaign.status || 'Draft')}</span></li>`
+      ).join('');
       document.getElementById('brandCount').textContent=state.brands.length;
       document.getElementById('campaignCount').textContent=state.campaigns.length;
-      grid.innerHTML=state.brands.length?'':'<div class="card empty">No brands yet. Add the first one.</div>';
+      grid.innerHTML=state.brands.length?'':`<div class="card empty">${workspaceReady ? 'No saved brands yet. Add the first one.' : 'Saved brands are unavailable. Refresh to retry.'}</div>`;
       state.brands.forEach((brand)=>{
         const card=document.createElement('article');
         card.className='card brand-card';
-        card.style.setProperty('--accent',brand.accent||'#7c5cbf');
-        card.innerHTML=`<div class="row"><div class="icon">${escapeText(brand.icon||'◆')}</div><span class="pill">${escapeText(brand.goal)}</span></div><h3>${escapeText(brand.name)}</h3><p>${escapeText(brand.description)}</p><div class="row"><span class="metric-label">${escapeText(brand.website||'No website yet')}</span><button class="ghost">Create campaign</button></div>`;
-        card.querySelector('button').addEventListener('click',()=>createCampaign(brand));
+        card.style.setProperty('--accent', /^#[0-9a-f]{6}$/i.test(brand.accent || '') ? brand.accent : '#7c5cbf');
+        card.innerHTML=`<div class="row"><div class="icon">${escapeText(brand.icon||'◆')}</div><span class="pill">${escapeText(brand.goal || 'Campaign draft')}</span></div><h3>${escapeText(brand.name)}</h3><p>${escapeText(brand.description)}</p><div class="row"><span class="metric-label">${escapeText(brand.website||'No website yet')}</span><button class="ghost">Create campaign</button></div>`;
+        const campaignButton = card.querySelector('button');
+        campaignButton.addEventListener('click',()=>createCampaign(brand, campaignButton));
         grid.appendChild(card);
       });
     }
-    function openModal(){document.getElementById('brandModal').classList.add('open');document.getElementById('brandName').focus()}
+    function openModal(){
+      if (!currentUser) { openAuthModal('login'); return; }
+      if (!workspaceReady) { showToast('Refresh to load your workspace before adding a brand.'); return; }
+      document.getElementById('brandModal').classList.add('open');
+      document.getElementById('brandName').focus();
+    }
     function closeModal(){document.getElementById('brandModal').classList.remove('open');document.getElementById('brandForm').reset()}
     async function postToApi(path,payload){
       if(!config.apiBaseUrl)return null;
@@ -287,10 +330,24 @@
       if(!response.ok)throw new Error('The backend rejected the request.');
       return response.json();
     }
-    async function createCampaign(brand){
-      const campaign={id:String(Date.now()),brandId:brand.id,name:`${brand.name} Launch Campaign`,objective:brand.goal,status:'Draft'};
-      state.campaigns.push(campaign);saveState();showToast(`Campaign drafted for ${brand.name}.`);
-      try{await postToApi('/campaigns',campaign)}catch(error){showToast('Saved locally. Backend sync failed.')}
+    async function createCampaign(brand, button){
+      if (!currentUser) { openAuthModal('login'); return; }
+      if (!workspaceReady || button.disabled) return;
+      const version = workspaceVersion;
+      button.disabled = true;
+      try {
+        const campaign = await workspaceApi('/campaigns', {
+          brand_profile_id:brand.id, title:`${brand.name} Launch Campaign`,
+          objective:brand.goal || '', status:'Draft',
+        });
+        if (version !== workspaceVersion) return;
+        if (!campaign.id) throw new Error('The workspace did not confirm the save.');
+        state.campaigns.push(campaign);
+        render();
+        showToast(`Draft saved for ${brand.name}.`);
+      } catch (err) {
+        if (version === workspaceVersion) showToast('Draft not confirmed: ' + err.message);
+      } finally { button.disabled = false; }
     }
     async function checkout(plan,event){
       if(!config.apiBaseUrl){showToast('Add the backend URL in Railway first.');return}
@@ -311,7 +368,7 @@
     document.getElementById('addBrandTop').addEventListener('click',openModal);
     document.getElementById('addBrandButton').addEventListener('click',openModal);
     document.getElementById('closeModal').addEventListener('click',closeModal);
-    document.getElementById('loginNavBtn').addEventListener('click', () => openAuthModal('login'));
+    document.getElementById('loginNavBtn').addEventListener('click', () => currentUser ? doLogout() : openAuthModal('login'));
     document.getElementById('closeAuthModal').addEventListener('click', closeAuthModal);
     document.getElementById('authModal').addEventListener('click', (event) => { if (event.target.id === 'authModal') closeAuthModal(); });
     document.getElementById('showRegister').addEventListener('click', () => showAuthMode('register'));
@@ -322,10 +379,49 @@
     document.getElementById('brandModal').addEventListener('click',(event)=>{if(event.target.id==='brandModal')closeModal()});
     document.getElementById('brandForm').addEventListener('submit',async(event)=>{
       event.preventDefault();
-      const brand={id:String(Date.now()),name:document.getElementById('brandName').value.trim(),website:document.getElementById('brandWebsite').value.trim(),description:document.getElementById('brandDescription').value.trim()||'Brand profile ready for its first campaign.',goal:document.getElementById('brandGoal').value,icon:'◆',accent:'#7c5cbf'};
-      state.brands.push(brand);saveState();closeModal();showToast(`${brand.name} added.`);
-      try{await postToApi('/brands',brand)}catch(error){showToast('Saved locally. Backend sync failed.')}
+      if (!currentUser || !workspaceReady) return;
+      const button = event.currentTarget.querySelector('button[type="submit"]');
+      if (button.disabled) return;
+      const version = workspaceVersion;
+      button.disabled = true;
+      const name = document.getElementById('brandName').value.trim();
+      const goal = document.getElementById('brandGoal').value;
+      try {
+        if (!name) throw new Error('Enter a brand name.');
+        const profile = await workspaceApi('/brands', {
+          name,
+          website_url:document.getElementById('brandWebsite').value.trim() || null,
+          brand_bible:document.getElementById('brandDescription').value.trim(),
+          notes:goalPrefix + goal,
+        });
+        if (version !== workspaceVersion) return;
+        if (!profile.id) throw new Error('The workspace did not confirm the save.');
+        state.brands.push({id:profile.id,name:profile.name,website:profile.website_url,description:profile.brand_bible,goal});
+        render();
+        closeModal();
+        showToast(`${profile.name} saved.`);
+      } catch (err) {
+        if (version === workspaceVersion) showToast('Brand not confirmed: ' + err.message);
+      } finally { button.disabled = false; }
     });
+    // Older builds stored demo drafts in this browser. Leave them untouched and
+    // offer an explicit export rather than importing browser data to an account.
+    try {
+      const legacy = localStorage.getItem('ravenSharpAdManager');
+      const old = JSON.parse(legacy || 'null');
+      if (old && (old.brands?.length || old.campaigns?.length)) {
+        const exportButton = document.getElementById('exportLegacyDrafts');
+        exportButton.hidden = false;
+        exportButton.addEventListener('click', () => {
+          const url = URL.createObjectURL(new Blob([legacy], {type:'application/json'}));
+          const download = document.createElement('a');
+          download.href = url;
+          download.download = 'raven-sharp-ad-manager-local-drafts.json';
+          download.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        });
+      }
+    } catch { /* Older browser storage may be unavailable or malformed. */ }
     render();checkBackend();checkExistingSession();
     if (location.pathname.replace(/\/$/, '') === '/login') openAuthModal('login');
   </script>
